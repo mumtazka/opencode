@@ -420,15 +420,8 @@ pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
         let context_match: Option<&str> = mention_trigger(before, is_context_open)
             .filter(|(at, _)| !composer.pills().any(|(r, _)| r.start <= *at && *at < r.end))
             .map(|(_, q)| q);
-        let (command, directory): (Option<&str>, Option<(&str, &str)>) = if let Some(rest) = composer.text.strip_prefix('/') {
-            if rest.find(char::is_whitespace).is_some() {
-                (None, directory_argument(&composer.text, host))
-            } else {
-                (Some(rest), None)
-            }
-        } else {
-            (None, None)
-        };
+        let command = crate::slash::inline_command(&composer.text, composer.focus);
+        let directory = if command.is_none() { directory_argument(&composer.text, host) } else { None };
         let (closed, open) = if is_context_open {
             (None, context_match)
         } else {
