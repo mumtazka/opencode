@@ -438,6 +438,13 @@ pub fn parse_slash(text: &str) -> Option<(&str, &str)> {
     Some((&rest[..end], rest[end..].trim()))
 }
 
+/// The slash command name being edited, excluding any draft after the caret.
+pub(crate) fn inline_command(text: &str, caret: usize) -> Option<&str> {
+    let caret = text.floor_char_boundary(caret.min(text.len()));
+    let query = text.get(..caret)?.strip_prefix('/')?;
+    (!query.contains(char::is_whitespace)).then_some(query)
+}
+
 /// The query the open commands list filters by: the word after a draft's `/`, or what the
 /// commands menu's search field holds.
 pub fn slash_query(host: &dyn SlashHost) -> Option<String> {
@@ -585,13 +592,22 @@ pub fn slash_active(host: &dyn SlashHost) -> Option<String> {
 /// fills in `/name `, before the draft's words when the menu picked it.
 pub fn pick_command(host: &mut dyn SlashHost, id: &str, menu: bool, tx: &mut Tx) {
     let Some(item) = slash_list_shared(host).iter().find(|c| c.id == id).cloned() else { return };
-    if let Some(command) = item.builtin.filter(|_| !item.args) {
-        if !menu {
-            let composer = host.slash_composer_mut();
-            let len = composer.text.len();
-            composer.set_selection(0, len);
-            composer.insert("");
+    if !menu {
+        let composer = host.slash_composer_mut();
+        let Some(query) = inline_command(&composer.text, composer.focus) else { return };
+        let end = 1 + query.len();
+        let builtin = item.builtin.filter(|_| !item.args);
+        let prefix = if builtin.is_some() { String::new() } else { format!("/{} ", item.name) };
+        composer.undo_group(|c| {
+            c.set_selection(0, end);
+            c.insert(&prefix);
+        });
+        if let Some(command) = builtin {
+            host.run_builtin_command(command, tx);
         }
+        return;
+    }
+    if let Some(command) = item.builtin.filter(|_| !item.args) {
         host.run_builtin_command(command, tx);
         return;
     }
@@ -602,7 +618,7 @@ pub fn pick_command(host: &mut dyn SlashHost, id: &str, menu: bool, tx: &mut Tx)
     let trimmed = trimmed_start.trim_end();
     let trim_end = trim_start + trimmed.len();
     let prefix = format!("/{} ", item.name);
-    let (text, shifted_marks) = if menu && trim_start < trim_end {
+    let (text, shifted_marks) = if trim_start < trim_end {
         let marks: Vec<MarkRange> = composer
             .pills()
             .filter(|(r, _)| r.start >= trim_start && r.end <= trim_end)
